@@ -2,8 +2,9 @@
 # REST API once a day with a harmless read so the project never goes idle.
 #
 # GitHub also switches off scheduled workflows in a public repo after 60 days without
-# a commit. So each run re-enables this workflow and the results updater, which
-# resets that clock and keeps both running through a quiet off-season.
+# a commit. So each run re-enables this workflow and the results updater, and if main
+# has had no commit for 30 days it commits a timestamp to .github/keepalive. Either
+# one resets GitHub's clock, which keeps both running through a quiet off-season.
 name: Supabase keep-alive
 
 on:
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # to commit .github/keepalive
   actions: write # to re-enable the scheduled workflows
 
 jobs:
@@ -34,3 +35,16 @@ jobs:
           key=$(grep -oP "SUPABASE_ANON_KEY = '\K[^']+" docs/config.js)
           curl -fsS "$url/rest/v1/results?select=team_id&limit=1" \
             -H "apikey: $key" -H "Authorization: Bearer $key"
+
+      - name: Commit if main has been quiet for 30 days
+        if: always() && github.ref == 'refs/heads/main'
+        run: |
+          age_days=$(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 ))
+          echo "Last commit was $age_days days ago"
+          if [ "$age_days" -lt 30 ]; then exit 0; fi
+          date -u +%FT%TZ > .github/keepalive
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .github/keepalive
+          git commit -m 'Keep scheduled workflows alive'
+          git push
